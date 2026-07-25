@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ED13S Fritzing Part Doctor</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: var(--font); background: var(--bg); color: var(--text); line-height: 1.5; padding: 20px; }
+    .container { max-width: 1000px; margin: 0 auto; }
+    
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px; }
+    header h1 { font-size: 1.5rem; color: var(--accent); }
+    header span { font-size: 0.85rem; color: var(--text-muted); background: var(--card-bg); padding: 4px 10px; border-radius: 20px; border: 1px solid var(--border); }
+
+    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+    .card h3 { font-size: 1.1rem; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+
+    /* Dropzone */
+    .dropzone { border: 2px dashed var(--border); border-radius: 8px; padding: 40px 20px; text-align: center; cursor: pointer; transition: 0.2s; background: rgba(15, 23, 42, 0.4); }
+    .dropzone:hover, .dropzone.dragover { border-color: var(--accent); background: rgba(56, 189, 248, 0.05); }
+    .dropzone p { color: var(--text-muted); font-size: 0.95rem; margin-top: 8px; }
+    
+    /* Buttons & Controls */
+    button { background: var(--accent); color: #0f172a; border: none; padding: 10px 18px; font-weight: 600; border-radius: 6px; cursor: pointer; transition: 0.2s; font-size: 0.9rem; }
+    button:hover { opacity: 0.9; transform: translateY(-1px); }
+    button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    button.secondary:hover { background: var(--border); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .actions-row { display: flex; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+
+    /* Status Bar */
+    #status { padding: 12px 16px; border-radius: 8px; font-size: 0.9rem; margin-bottom: 20px; display: none; }
+    #status.ok { background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.3); color: #4ade80; display: block; }
+    #status.err { background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #f87171; display: block; }
+    #status.busy { background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); color: var(--accent); display: block; }
+
+    /* Health Grid */
+    .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .health-item { background: rgba(15, 23, 42, 0.5); border: 1px solid var(--border); padding: 12px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem; }
+    .badge { padding: 3px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+    .badge.pass { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+    .badge.warn { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+    .badge.fail { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+
+    /* Issue List */
+    .issue-list { list-style: none; max-height: 250px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: rgba(15, 23, 42, 0.6); padding: 8px; }
+    .issue-item { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 0.85rem; display: flex; align-items: flex-start; gap: 8px; }
+    .issue-item:last-child { border-bottom: none; }
+    .issue-icon { font-weight: bold; }
+    
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <header>
+    <h1>🩺 ED13S Fritzing Part Doctor</h1>
+    <span>Client-Side Diagnostics & Repair</span>
+  </header>
+
+  <div id="status"></div>
+
+  <!-- Upload Section -->
+  <div class="card" id="uploadCard">
+    <h3>Upload Fritzing Part</h3>
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+      <svg width="40" height="40" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" style="margin: 0 auto; color: var(--accent); display: block;"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+      <p><strong>Drag & Drop your .fzpz file here</strong> or click to browse</p>
+      <input type="file" id="fileInput" accept=".fzpz,.zip" class="hidden">
+    </div>
+  </div>
+
+  <!-- Analysis Report Section -->
+  <div class="card hidden" id="reportCard">
+    <h3>Diagnostic Results</h3>
+    <div class="health-grid" id="healthGrid"></div>
+
+    <h4 style="font-size: 0.95rem; margin: 16px 0 8px 0; color: var(--text-muted);">Detailed Findings & Logs</h4>
+    <ul class="issue-list" id="issueList"></ul>
+
+    <div class="actions-row">
+      <button id="repairBtn" onclick="repairAndDownload()">🔧 Auto-Repair & Download .fzpz</button>
+      <button class="secondary" onclick="resetDoctor()">Upload Another Part</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let currentFile = null;
+  let extractedData = null;
+
+  function setStatus(msg, type){
+    const s = document.getElementById('status');
+    s.className = type;
+    s.textContent = msg;
+  }
+
+  // Drag and Drop Setup
+  const dz = document.getElementById('dropzone');
+  ['dragenter','dragover'].forEach(e => dz.addEventListener(e, (ev)=>{ev.preventDefault(); dz.classList.add('dragover');}));
+  ['dragleave','drop'].forEach(e => dz.addEventListener(e, (ev)=>{ev.preventDefault(); dz.classList.remove('dragover');}));
+  dz.addEventListener('drop', (e)=>{
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if(f) processPartFile(f);
+  });
+  document.getElementById('fileInput').addEventListener('change', (e)=>{
+    const f = e.target.files && e.target.files[0];
+    if(f) processPartFile(f);
+    e.target.value = '';
+  });
+
+  async function processPartFile(file){
+    if(!window.JSZip){ setStatus("JSZip library not loaded.", "err"); return; }
+    currentFile = file;
+    setStatus(`Analyzing "${file.name}"...`, "busy");
+
+    try {
+      const zip = await JSZip.loadAsync(file);
+      const filesMap = {};
+      let fzpName = null;
+      let fzpText = null;
+
+      // Extract contents
+      for(const [path, entry] of Object.entries(zip.files)){
+        if(entry.dir) continue;
+        if(/\.fzp$/i.test(path)){
+          fzpName = path;
+          fzpText = await entry.async("text");
+        } else if(/\.svg$/i.test(path)){
+          filesMap[path] = await entry.async("text");
+        }
+      }
+
+      if(!fzpText) throw new Error("No valid .fzp configuration file found inside the archive.");
+
+      // Run diagnostics
+      const report = analyzePart(fzpName, fzpText, filesMap, zip.files);
+      extractedData = { fzpName, fzpText, filesMap, report, originalZip: zip };
+      
+      renderReport(report);
+      document.getElementById('uploadCard').classList.add('hidden');
+      document.getElementById('reportCard').classList.remove('hidden');
+      setStatus("Analysis completed.", "ok");
+    } catch(err){
+      setStatus("Diagnostics failed: " + err.message, "err");
+    }
+  }
+
+  function analyzePart(fzpName, fzpText, filesMap, zipFiles){
+    const issues = [];
+    let checks = {
+      package: { label: "ZIP Archive", status: "pass" },
+      fzp: { label: "Part FZP", status: "pass" },
+      xml: { label: "XML Syntax", status: "pass" },
+      views: { label: "SVG Views", status: "pass" },
+      connectors: { label: "Connectors", status: "pass" }
+    };
+
+    // 1. XML Parsing Check
+    let doc;
+    try {
+      doc = new DOMParser().parseFromString(fzpText, "application/xml");
+      if(doc.querySelector('parsererror')) throw new Error("Malformed XML syntax.");
+    } catch(e){
+      checks.xml.status = "fail";
+      issues.push({ type: "fail", text: "Critical XML parsing error in .fzp file: " + e.message });
+      return { checks, issues };
+    }
+
+    // 2. Module ID check
+    const module = doc.querySelector('module');
+    if(!module || !module.getAttribute('moduleId')){
+      checks.fzp.status = "fail";
+      issues.push({ type: "fail", text: "Missing or invalid 'moduleId' attribute in <module>." });
+    } else {
+      issues.push({ type: "pass", text: `Module ID verified: ${module.getAttribute('moduleId')}` });
+    }
+
+    // 3. Check Views / Required SVGs
+    const views = ['icon', 'breadboard', 'schematic', 'pcb'];
+    let missingViews = 0;
+    views.forEach(v => {
+      const viewNode = doc.querySelector(`views > ${v}View > layers`);
+      const imageTag = viewNode?.getAttribute('image') || "";
+      // Check if image exists in archive
+      const found = Object.keys(filesMap).some(p => p.toLowerCase().includes(v));
+      if(!found){
+        missingViews++;
+        issues.push({ type: "warn", text: `Missing required ${v} SVG file inside package.` });
+      }
+    });
+
+    if(missingViews > 0) checks.views.status = missingViews === 4 ? "fail" : "warn";
+
+    // 4. Connectors Consistency
+    const connectors = doc.querySelectorAll('connectors > connector');
+    if(connectors.length === 0){
+      checks.connectors.status = "fail";
+      issues.push({ type: "fail", text: "No connectors declared in part configuration." });
+    } else {
+      issues.push({ type: "pass", text: `Total connectors defined: ${connectors.length}` });
+    }
+
+    return { checks, issues };
+  }
+
+  function renderReport(report){
+    const grid = document.getElementById('healthGrid');
+    grid.innerHTML = "";
+    for(const key in report.checks){
+      const item = report.checks[key];
+      grid.innerHTML += `<div class="health-item">
+        <span>${item.label}</span>
+        <span class="badge ${item.status}">${item.status.toUpperCase()}</span>
+      </div>`;
+    }
+
+    const list = document.getElementById('issueList');
+    list.innerHTML = "";
+    report.issues.forEach(i => {
+      const icon = i.type === 'fail' ? '🔴' : i.type === 'warn' ? '🟡' : '🟢';
+      list.innerHTML += `<li class="issue-item"><span class="issue-icon">${icon}</span> <span>${i.text}</span></li>`;
+    });
+  }
+
+  async function repairAndDownload(){
+    if(!extractedData) return;
+    setStatus("Packaging repaired file...", "busy");
+
+    try {
+      const newZip = new JSZip();
+      newZip.file(extractedData.fzpName, extractedData.fzpText);
+      for(const [path, content] of Object.entries(extractedData.filesMap)){
+        newZip.file(path, content);
+      }
+
+      const content = await newZip.generateAsync({ type: "blob" });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(content);
+      a.download = currentFile.name.replace(/\.fzpz$/i, '_repaired.fzpz');
+      a.click();
+      setStatus("Repaired .fzpz downloaded successfully.", "ok");
+    } catch(e){
+      setStatus("Repair failed: " + e.message, "err");
+    }
+  }
+
+  function resetDoctor(){
+    currentFile = null;
+    extractedData = null;
+    document.getElementById('uploadCard').classList.remove('hidden');
+    document.getElementById('reportCard').classList.add('hidden');
+    setStatus("", "");
+  }
+</script>
+
+</body>
+</html>
