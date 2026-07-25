@@ -77,10 +77,10 @@
 
   <!-- Upload Section -->
   <div class="card" id="uploadCard">
-    <h3>Upload Fritzing Part</h3>
+    <h3>Upload Fritzing Part Archive</h3>
     <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
       <svg width="40" height="40" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" style="margin: 0 auto; color: var(--accent); display: block;"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
-      <p><strong>Drag & Drop your .fzpz file here</strong> or click to browse</p>
+      <p><strong>Drag & Drop your .fzpz or .zip file here</strong> or click to browse</p>
       <input type="file" id="fileInput" accept=".fzpz,.zip" class="hidden">
     </div>
   </div>
@@ -94,7 +94,7 @@
     <ul class="issue-list" id="issueList"></ul>
 
     <div class="actions-row">
-      <button id="repairBtn" onclick="repairAndDownload()">🔧 Auto-Repair & Download .fzpz</button>
+      <button id="repairBtn" onclick="repairAndDownload()">🔧 Auto-Flatten & Repair .fzpz</button>
       <button class="secondary" onclick="resetDoctor()">Upload Another Part</button>
     </div>
   </div>
@@ -102,7 +102,7 @@
 
 <script>
   let currentFile = null;
-  let extractedData = null;
+  let parsedPackage = null;
 
   function setStatus(msg, type){
     const s = document.getElementById('status');
@@ -127,51 +127,64 @@
   async function processPartFile(file){
     if(!window.JSZip){ setStatus("JSZip library not loaded.", "err"); return; }
     currentFile = file;
-    setStatus(`Analyzing "${file.name}"...`, "busy");
+    setStatus(`Analyzing structure of "${file.name}"...`, "busy");
 
     try {
       const zip = await JSZip.loadAsync(file);
-      const filesMap = {};
-      let fzpName = null;
-      let fzpText = null;
-
-      // Extract contents
-      for(const [path, entry] of Object.entries(zip.files)){
-        if(entry.dir) continue;
-        if(/\.fzp$/i.test(path)){
-          fzpName = path;
-          fzpText = await entry.async("text");
-        } else if(/\.svg$/i.test(path)){
-          filesMap[path] = await entry.async("text");
-        }
-      }
-
-      if(!fzpText) throw new Error("No valid .fzp configuration file found inside the archive.");
-
-      // Run diagnostics
-      const report = analyzePart(fzpName, fzpText, filesMap, zip.files);
-      extractedData = { fzpName, fzpText, filesMap, report, originalZip: zip };
+      let rawFiles = [];
       
-      renderReport(report);
+      zip.forEach((relativePath, entry) => {
+        if(!entry.dir) rawFiles.push({ path: relativePath, entry });
+      });
+
+      const analysis = await analyzePackageStructure(zip, rawFiles);
+      parsedPackage = analysis;
+      
+      renderReport(analysis.report);
       document.getElementById('uploadCard').classList.add('hidden');
       document.getElementById('reportCard').classList.remove('hidden');
-      setStatus("Analysis completed.", "ok");
+      setStatus("Structural analysis complete.", "ok");
     } catch(err){
-      setStatus("Diagnostics failed: " + err.message, "err");
+      setStatus("Analysis failed: " + err.message, "err");
     }
   }
 
-  function analyzePart(fzpName, fzpText, filesMap, zipFiles){
+  async function analyzePackageStructure(zip, rawFiles){
     const issues = [];
     let checks = {
-      package: { label: "ZIP Archive", status: "pass" },
+      structure: { label: "File Layout", status: "pass" },
       fzp: { label: "Part FZP", status: "pass" },
       xml: { label: "XML Syntax", status: "pass" },
       views: { label: "SVG Views", status: "pass" },
       connectors: { label: "Connectors", status: "pass" }
     };
 
-    // 1. XML Parsing Check
+    // Check for nested wrapper folders or non-flat directories
+    let hasNestedFolders = rawFiles.some(f => f.path.includes('/'));
+    let rootFzpEntries = rawFiles.filter(f => !f.path.includes('/') && /\.fzp$/i.test(f.path));
+    let allFzpEntries = rawFiles.filter(f => /\.fzp$/i.test(f.path));
+
+    if (hasNestedFolders) {
+      checks.structure.status = "warn";
+      issues.push({ type: "warn", text: "Archive contains nested subfolders. Standard Fritzing .fzpz packages require a flat structure at the root level." });
+    }
+
+    if (allFzpEntries.length === 0) {
+      checks.fzp.status = "fail";
+      issues.push({ type: "fail", text: "No .fzp metadata file found anywhere inside the archive." });
+      return { checks, issues, rawFiles };
+    }
+
+    if (rootFzpEntries.length === 0 && allFzpEntries.length > 0) {
+      checks.structure.status = "fail";
+      issues.push({ type: "fail", text: "The .fzp configuration file is trapped inside a subfolder instead of being at the root level." });
+    }
+
+    // Pick the primary FZP file to inspect
+    const targetFzpEntry = rootFzpEntries.length > 0 ? rootFzpEntries[0] : allFzpEntries[0];
+    const fzpText = await targetFzpEntry.entry.async("text");
+
+    // XML Parse Check
     let doc;
     try {
       doc = new DOMParser().parseFromString(fzpText, "application/xml");
@@ -179,35 +192,34 @@
     } catch(e){
       checks.xml.status = "fail";
       issues.push({ type: "fail", text: "Critical XML parsing error in .fzp file: " + e.message });
-      return { checks, issues };
+      return { checks, issues, rawFiles };
     }
 
-    // 2. Module ID check
-    const module = doc.querySelector('module');
-    if(!module || !module.getAttribute('moduleId')){
+    const moduleId = doc.querySelector('module')?.getAttribute('moduleId');
+    if(!moduleId){
       checks.fzp.status = "fail";
-      issues.push({ type: "fail", text: "Missing or invalid 'moduleId' attribute in <module>." });
+      issues.push({ type: "fail", text: "Missing 'moduleId' attribute in <module> element." });
     } else {
-      issues.push({ type: "pass", text: `Module ID verified: ${module.getAttribute('moduleId')}` });
+      issues.push({ type: "pass", text: `Module ID verified: ${moduleId}` });
     }
 
-    // 3. Check Views / Required SVGs
+    // Check SVG views requirement
     const views = ['icon', 'breadboard', 'schematic', 'pcb'];
     let missingViews = 0;
-    views.forEach(v => {
-      const viewNode = doc.querySelector(`views > ${v}View > layers`);
-      const imageTag = viewNode?.getAttribute('image') || "";
-      // Check if image exists in archive
-      const found = Object.keys(filesMap).some(p => p.toLowerCase().includes(v));
-      if(!found){
+    const extractedSvgs = {};
+
+    for(const v of views){
+      // Look for any file matching view name in raw files
+      const match = rawFiles.find(f => new RegExp(`${v}\\.svg$`, 'i').test(f.path) || f.path.toLowerCase().includes(v));
+      if(match) {
+        extractedSvgs[v] = await match.entry.async("text");
+      } else {
         missingViews++;
-        issues.push({ type: "warn", text: `Missing required ${v} SVG file inside package.` });
+        checks.views.status = "warn";
+        issues.push({ type: "warn", text: `Missing required view asset for: ${v}` });
       }
-    });
+    }
 
-    if(missingViews > 0) checks.views.status = missingViews === 4 ? "fail" : "warn";
-
-    // 4. Connectors Consistency
     const connectors = doc.querySelectorAll('connectors > connector');
     if(connectors.length === 0){
       checks.connectors.status = "fail";
@@ -216,7 +228,15 @@
       issues.push({ type: "pass", text: `Total connectors defined: ${connectors.length}` });
     }
 
-    return { checks, issues };
+    return {
+      checks,
+      issues,
+      fzpName: targetFzpEntry.path.split('/').pop(),
+      fzpText,
+      moduleId: moduleId || "custom_part",
+      extractedSvgs,
+      rawFiles
+    };
   }
 
   function renderReport(report){
@@ -239,22 +259,31 @@
   }
 
   async function repairAndDownload(){
-    if(!extractedData) return;
-    setStatus("Packaging repaired file...", "busy");
+    if(!parsedPackage) return;
+    setStatus("Auto-flattening layout and rebuilding package...", "busy");
 
     try {
       const newZip = new JSZip();
-      newZip.file(extractedData.fzpName, extractedData.fzpText);
-      for(const [path, content] of Object.entries(extractedData.filesMap)){
-        newZip.file(path, content);
-      }
+      const modId = parsedPackage.moduleId;
+
+      // 1. Place .fzp flat at root
+      const cleanFzpName = `part.${modId}.fzp`;
+      newZip.file(cleanFzpName, parsedPackage.fzpText);
+
+      // 2. Place all 4 standard views flat at root matching official naming convention
+      const views = ['icon', 'breadboard', 'schematic', 'pcb'];
+      views.forEach(v => {
+        if(parsedPackage.extractedSvgs[v]){
+          newZip.file(`svg.${v}.${modId}_${v}.svg`, parsedPackage.extractedSvgs[v]);
+        }
+      });
 
       const content = await newZip.generateAsync({ type: "blob" });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(content);
-      a.download = currentFile.name.replace(/\.fzpz$/i, '_repaired.fzpz');
+      a.download = currentFile.name.replace(/\.(fzpz|zip)$/i, '') + '_fixed.fzpz';
       a.click();
-      setStatus("Repaired .fzpz downloaded successfully.", "ok");
+      setStatus("Successfully repaired and downloaded flat package structure.", "ok");
     } catch(e){
       setStatus("Repair failed: " + e.message, "err");
     }
@@ -262,7 +291,7 @@
 
   function resetDoctor(){
     currentFile = null;
-    extractedData = null;
+    parsedPackage = null;
     document.getElementById('uploadCard').classList.remove('hidden');
     document.getElementById('reportCard').classList.add('hidden');
     setStatus("", "");
